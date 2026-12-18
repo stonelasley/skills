@@ -125,3 +125,23 @@ test('the inlined tdd-guard copy matches lib/tdd-guard.mjs', async () => {
     ];
     assert.deepEqual(inlined(phases), findUntestedCodeTasks(phases));
 });
+
+test('wrap-up runs fullTest when configured and reports unverified parts', async () => {
+    const config = { commands: { test: 'npm test', fullTest: 'npm run ci' } };
+    const { agentCalls, result } = await runEngine({ issue: 8, title: 't', config },
+        { onAgent: (p, o) => (o.label === 'wrap-up' ? { ...agentSuperset(), unverified: 'e2e: no API' } : agentSuperset()) });
+    const wrap = agentCalls.find((c) => c.opts.label === 'wrap-up').prompt;
+    assert.match(wrap, /`npm run ci`/);
+    assert.match(wrap, /Not verified locally/);
+    assert.equal(result.unverified, 'e2e: no API');
+    const { agentCalls: noFull } = await runEngine({ issue: 8, title: 't', config: { commands: { test: 'npm test' } } }, { onAgent: () => agentSuperset() });
+    assert.doesNotMatch(noFull.find((c) => c.opts.label === 'wrap-up').prompt, /Not verified locally/);
+});
+
+test('prompts use REST, not GraphQL-backed gh porcelain or EnterWorktree', async () => {
+    const { agentCalls } = await runEngine({ issue: 9, title: 't' }, { onAgent: () => agentSuperset() });
+    const all = agentCalls.map((c) => c.prompt).join('\n');
+    assert.doesNotMatch(all, /gh (pr|issue) (create|view)/);
+    assert.doesNotMatch(all, /FIRST tool call is EnterWorktree/);
+    assert.match(all, /gh api -X POST repos\/\{owner\}\/\{repo\}\/pulls/);
+});

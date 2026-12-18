@@ -36,8 +36,9 @@ as `<issue#>`.
 command fails, report its error and stop.
 
 ### 3. Confirm the issue exists
-`gh issue view <issue#> --json number,title,state,labels`. If it fails, report and stop. If it is
-`CLOSED`, ask whether to continue. Capture `<title>`.
+`gh api repos/{owner}/{repo}/issues/<issue#> --jq '{number,title,state,labels:[.labels[].name]}'` (REST;
+`gh issue view` needs GraphQL, which some environments block). If it fails, report and stop. If it is
+`closed`, ask whether to continue. Capture `<title>`.
 
 ### 4. Move the issue to in-progress (best effort)
 Only when `<config>.board.number` is set. Using `gh api graphql` against Projects v2: find the
@@ -55,6 +56,8 @@ Workflow({ name: 'factory-core:issue-autopilot',
 
 If the named launch fails to resolve, use
 `Workflow({ scriptPath: '${CLAUDE_PLUGIN_ROOT}/workflows/issue-autopilot.js', args: <same args> })`.
+If the Workflow tool refuses that path (it loads scripts only from the working directory or added
+directories, e.g. a plugin outside the repo), copy the file into your scratchpad and launch it from there.
 Capture the returned `runId`. Model presets: `opus-sonnet` (default), `fable-opus`, `none`.
 
 ### 6. Handle the return
@@ -77,7 +80,7 @@ Capture the returned `runId`. Model presets: `opus-sonnet` (default), `fable-opu
 ### 7. Notify
 Load **PushNotification** via ToolSearch if available, send a notification, and post a chat message.
 Both include the PR URL (mark **DRAFT** if `prIsDraft`), `reviewIterations`, the counts of
-`residualFindings` and `skippedFindings`, and the `autoAnsweredClarifications` and
+`residualFindings` and `skippedFindings`, `unverified` (full-suite parts not run, if any), and the `autoAnsweredClarifications` and
 `autoResolvedAnalysis` lists so the user can sanity-check the engine's own decisions.
 
 ## Important

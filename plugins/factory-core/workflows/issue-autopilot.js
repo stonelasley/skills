@@ -162,11 +162,11 @@ async function act(label, phaseName, prompt, opts = {}) {
 
 function inWorktree(body) {
     return `Your working directory for this task is the git worktree at \`${WORKTREE}\` `
-        + `(relative to the repo root). Your FIRST tool call is EnterWorktree with path \`${WORKTREE}\`; `
-        + `after it, run commands bare (\`git status\`, not \`cd … && git status\`). `
-        + `If EnterWorktree errors, prefix non-git commands with \`cd "${WORKTREE}" && \` and run git as `
+        + `(relative to the repo root). Do NOT call EnterWorktree: it refuses an engine-made worktree. `
+        + `Prefix non-git commands with \`cd "${WORKTREE}" && \` and run git as `
         + `\`git -C "${WORKTREE}" <subcommand>\`, one git command per call — never \`cd … && git\`, which prompts and stalls the run. `
-        + `Use worktree-relative or absolute paths for all file reads/edits — never touch files outside the worktree.\n\n`
+        + `Use worktree-relative or absolute paths for all file reads/edits — never touch files outside the worktree. `
+        + `For GitHub use \`gh api\` (REST) only; \`gh issue\`/\`gh pr\` subcommands need GraphQL, which some environments block.\n\n`
         + body;
 }
 
@@ -249,7 +249,7 @@ async function specifyAndPlan() {
         ? `SPEC. Fetch the issue, then hand off to \`/speckit.specify --yes\`, letting it run `
             + `\`.specify/scripts/bash/create-new-feature.sh --json --number ${issue} --short-name "${slug}"\` from inside THIS worktree. `
             + `IDEMPOTENCY: if a branch matching \`*${issueTag}*\` and its specs/ directory already exist, check it out and edit the existing spec.md in place; never create a second branch or feature directory for one issue.`
-        : `SPEC. \`gh issue view ${issue} --json title,body,labels,comments\`, read the code the issue touches, then write `
+        : `SPEC. Fetch the issue and its comments (\`gh api repos/{owner}/{repo}/issues/${issue}\` and \`.../issues/${issue}/comments\`), read the code the issue touches, then write `
             + `\`${featureDir}/spec.md\` on branch \`${BRANCH}\` (already checked out). Sections: Summary; User scenarios; `
             + `Functional requirements (numbered FR-001…, each testable); Edge cases; Assumptions; Out of scope; Clarifications. `
             + `If spec.md already exists (a gate resume), edit it in place.`;
@@ -456,16 +456,20 @@ async function run() {
         inWorktree(`Ship branch \`${branch}\` as a PR closing issue #${issue}. Never wait for a user response.\n`
             + `1. Format with ${cmd('format', 'the formatter, if the repo has one')}; commit any changes.\n`
             + `2. Run ${cmd('test', 'the unit test suite')}. If it fails, STOP and return ok=false with the failing test names — do not push or open a PR.\n`
+            + (CMD.fullTest
+                ? `   Then run the full suite \`${CMD.fullTest}\`. Fix what fails because of this change. A part that cannot run here (missing service, network, container) `
+                    + `or fails for reasons outside this change does NOT stop the PR: record it in \`unverified\` and add a line \`> ⚠️ **Not verified locally:** <what, why>\` to the PR body just above the flags block.\n`
+                : '')
             + `3. \`git push -u origin ${branch}\`.\n`
-            + `4. Open the PR against \`${BASE}\` with \`gh pr create${prShouldBeDraft ? ' --draft' : ''}\`. Use the repo's PR template if one exists `
+            + `4. Open the PR against \`${BASE}\` via REST: \`gh api -X POST repos/{owner}/{repo}/pulls -f base=${BASE} -f head=${branch} -f title=<title> -F body=@<body-file>${prShouldBeDraft ? ' -F draft=true' : ''} --jq '.number,.html_url'\`. Use the repo's PR template if one exists `
             + `(\`.github/pull_request_template.md\` or \`.github/PULL_REQUEST_TEMPLATE/\`). The body says "Closes #${issue}", summarises the change and its tests, `
             + `and ends with this block verbatim:\n${flagsBlock}\n`
             + `5. Label the PR so the PR pipeline owns it: \`echo '{"labels":["${PIPELINE_LABEL}"]}' | gh api -X POST repos/{owner}/{repo}/issues/<prNumber>/labels --input - --jq '[.[].name]'\`. `
             + `Report \`labelled\` true only if the printed list contains "${PIPELINE_LABEL}".\n`
             + `The earlier phases already committed, so a clean tree with commits ahead of ${BASE} is expected.\n`
-            + `Return { "ok": <bool>, "prUrl": "<url or empty>", "labelled": <bool>, "testFailures": "<names if any>" }.`),
+            + `Return { "ok": <bool>, "prUrl": "<url or empty>", "labelled": <bool>, "testFailures": "<names if any>", "unverified": "<full-suite parts not verified, and why; empty if all ran>" }.`),
         { schema: { type: 'object', required: ['ok'],
-            properties: { ok: { type: 'boolean' }, prUrl: { type: 'string' }, labelled: { type: 'boolean' }, testFailures: { type: 'string' } } },
+            properties: { ok: { type: 'boolean' }, prUrl: { type: 'string' }, labelled: { type: 'boolean' }, testFailures: { type: 'string' }, unverified: { type: 'string' } } },
           stub: A._dryWrapFail
               ? { ok: false, testFailures: 'demo.test.ts' }
               : { ok: true, prUrl: `https://github.com/example/repo/pull/${issue}`, labelled: !A._dryUnlabelled } });
@@ -477,7 +481,7 @@ async function run() {
     if (!labelled) log(`Wrap-up: PR ${wrap.prUrl || '(no url)'} was not labelled ${PIPELINE_LABEL} — the PR pipeline will adopt it by marker`);
     return {
         status: 'completed', mode,
-        prUrl: wrap.prUrl, prIsDraft: prShouldBeDraft, labelled, assignee,
+        prUrl: wrap.prUrl, prIsDraft: prShouldBeDraft, labelled, assignee, unverified: wrap.unverified || '',
         branch, featureDir, worktree: WORKTREE,
         reviewIterations: iteration, residualFindings, skippedFindings,
         autoAnsweredClarifications, autoResolvedAnalysis,
