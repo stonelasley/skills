@@ -1,0 +1,90 @@
+# factory-core
+
+An autonomous issue-to-merge pipeline for GitHub repositories, as a Claude Code plugin. Groomed
+issues become PRs without a human in the loop until the final approval.
+
+| Stage | Command | Picks up |
+|---|---|---|
+| Groom | `/groom-backlog` | recent issues → `ready-for-agent`, or one clarifying comment |
+| Implement | `/dev-manager` | `ready-for-agent` issues → one autopilot per issue → PR |
+| Autopilot | `/start-issue <n>` | one issue: spec → plan → test-first implement → review loop → PR |
+| Unblock | `/pr-unblock` | conflicts, review threads, red CI, draft findings |
+| Review | `/pr-review` | green CI + unreviewed head SHA → SHA-bound verdict, full suite on the merge |
+| Ship | `/pr-ship [--live]` | verdict ok + green + human approval → squash-merge, issue → QA |
+| Board | `board-trueup` skill | Projects v2 status matches PR state |
+
+Every stage is one idempotent **tick** that re-derives its state from GitHub, so loops survive
+restarts. Run each as `/loop /<stage>` with no interval; ticks pace themselves.
+
+## Design
+
+- **Decisions in code, actions in the model.** Each tick's assessment is a tested Node collector
+  (`lib/`); the model acts only on the object it emits.
+- **GitHub is the state store.** The pipeline owns only PRs carrying its label. A review verdict is
+  a marker comment bound to the head SHA, so any push invalidates it with nothing to clean up.
+- **One gate per run.** The autopilot asks questions once, batched, at planning; everything else it
+  answers itself and lists in the PR body for review.
+- **The human approval is the last gate.** `/pr-ship` merges only PRs a person approved, and runs in
+  shadow mode until `--live`.
+
+## Requirements
+
+- `gh` (authenticated) and `git`; Node 20+; Python 3 for `board-trueup`.
+- The **Workflow** tool, for the autopilot engine (not on every plan; see `/config`).
+
+## Configure
+
+Optional `.factory/config.json` at the repo root, deep-merged over the defaults in `lib/config.mjs`.
+Print the effective config with `node <plugin>/lib/config.mjs`.
+
+```json
+{
+  "defaultBranch": "main",
+  "labels": { "ready": "ready-for-agent", "pipeline": "dev-manager" },
+  "board": { "owner": "my-org", "ownerType": "organization", "number": 3 },
+  "commands": {
+    "build": "npm run build",
+    "test": "npm test -- --run",
+    "fullTest": "npm run test:all",
+    "format": "npm run format"
+  },
+  "review": { "rubric": "docs/review-rubric.md", "checks": [] },
+  "planner": "builtin"
+}
+```
+
+| Key | Default | Purpose |
+|---|---|---|
+| `defaultBranch` | origin/HEAD, else `main` | base for worktrees, diffs and merges |
+| `branchIssuePad` | `0` | zero-pad width in `<issue>-<slug>` branch names |
+| `labels.*` | see `lib/config.mjs` | ready, pipeline, verdict, risk, hotfix and priority labels |
+| `board.*` | no board | Projects v2 board for QA moves and `board-trueup` |
+| `commands.*` | inferred from CLAUDE.md | build, test, full test, format, lint, start app |
+| `planner` | `builtin` | `builtin` writes spec/plan/tasks itself; `speckit` uses `/speckit.*` |
+| `review.rubric`, `review.checks` | none | autopilot review rubric file; shell checks that must exit 0 |
+| `bootstrap.steps` | none | extra setup the autopilot runs in each new worktree |
+| `dispatch.*` | core engine, greenfield | which Workflow `/dev-manager` launches; `routes` sends labelled issues to a repo workflow |
+
+### Per-command addenda
+
+A file at `.factory/<command>.md` (for example `.factory/pr-review.md`) is read by that command and
+wins over its generic text. Put repo-specific rules there — test-suite quirks, deploy facts, known
+false alarms — instead of forking the plugin.
+
+## Install
+
+```
+/plugin marketplace add stonelasley/skills
+/plugin install factory-core@st1-skills
+```
+
+Cloud sessions (claude.ai/code) do not load marketplaces a repo declares in its settings. To use the
+pipeline there, vendor the plugin into the repo and add thin `.claude/commands/` shims that tell the
+model to follow `plugins/factory-core/commands/<name>.md` with `plugins/factory-core` in place of
+`${CLAUDE_PLUGIN_ROOT}`.
+
+## Test
+
+```
+node --test lib/*.test.mjs
+```

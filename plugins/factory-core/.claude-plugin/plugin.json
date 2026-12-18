@@ -1,0 +1,7 @@
+{
+  "name": "factory-core",
+  "description": "Autonomous issue-to-merge pipeline for GitHub repos: groom, dispatch an autopilot per issue (spec, plan, test-first implement, review loop, PR), then unblock, review and ship PRs on self-pacing loops.",
+  "author": {
+    "name": "Stone C. Lasley"
+  }
+}

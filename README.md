@@ -14,6 +14,7 @@ Add the marketplace once per machine:
 Then install the plugins you want:
 
 ```
+/plugin install factory-core@st1-skills
 /plugin install github-triage@st1-skills
 /plugin install starter@st1-skills
 ```
@@ -26,6 +27,19 @@ marketplaces, so without it you pull every update by hand. See
 [Updating](#updating).
 
 ## Plugins
+
+### `factory-core`
+
+An autonomous issue-to-merge pipeline. `/groom-backlog` labels issues
+`ready-for-agent`; `/dev-manager` dispatches one autopilot per issue (spec →
+plan → test-first implement → review loop → PR); `/pr-unblock`, `/pr-review`
+and `/pr-ship` carry the PRs to a human-approved squash-merge. Each stage is an
+idempotent tick meant for `/loop`. Repo specifics go in `.factory/config.json`
+and optional `.factory/<command>.md` addenda. Needs `gh`, Node 20+ and the
+Workflow tool. Full docs: [`plugins/factory-core/README.md`](plugins/factory-core/README.md).
+
+Overlaps `github-triage`: that one reports readiness without writing;
+`/groom-backlog` labels and comments.
 
 ### `github-triage`
 
@@ -119,4 +133,5 @@ once someone installs it.
 .claude-plugin/marketplace.json   # marketplace index
 plugins/<name>/                   # one directory per plugin
 docs/superpowers/specs/           # design docs
+.github/workflows/                # plugin test jobs
 ```

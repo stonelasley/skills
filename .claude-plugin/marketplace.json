@@ -14,6 +14,11 @@
       "name": "github-triage",
       "source": "./plugins/github-triage",
       "description": "Triage recently-filed GitHub issues and rate their readiness for agent implementation."
+    },
+    {
+      "name": "factory-core",
+      "source": "./plugins/factory-core",
+      "description": "Autonomous issue-to-merge pipeline: groom, dispatch an autopilot per issue, then unblock, review and ship PRs on self-pacing loops."
     }
   ]
 }
