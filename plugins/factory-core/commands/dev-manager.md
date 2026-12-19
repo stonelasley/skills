@@ -142,7 +142,7 @@ A launched run does not finish within this tick — the harness notifies when it
   next `/pr-unblock`, `/pr-review` or `/pr-ship` tick adopts it. A `completed` run with `prIsDraft`
   true opened a draft carrying unresolved findings; `/pr-unblock` picks it up under its
   `draft-findings` criterion.
-  Then compare the PR's files against the issue's stated scope (`gh pr diff <n> --name-only`) and
+  Then compare the PR's files against the issue's stated scope (`gh api "repos/{owner}/{repo}/pulls/<n>/files?per_page=100" --jq '.[].filename'`) and
   flag anything the issue did not ask for. Do not revert it.
 - **`needs-input`**: **record** each question (issue, gate, id, question,
   options) as a pending escalation and continue. Answer it yourself from repo context and resume

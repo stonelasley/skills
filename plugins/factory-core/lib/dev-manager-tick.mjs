@@ -56,6 +56,7 @@ import {
     chooseWake,
 } from './dev-manager-select.mjs';
 import { CONFIG } from './config.mjs';
+import * as rest from './gh-rest.mjs';
 
 const BASE = CONFIG.defaultBranch;
 
@@ -112,15 +113,16 @@ function preflight({ dryRun }) {
     const guards = [];
     let skipDispatch = false;
 
-    if (!gh(['auth', 'status'], { allowFail: true }).ok) {
-        return { guards: ['gh auth status failed — stopping the tick'], skipDispatch: true, fatal: true };
+    // `gh api user`, not `gh auth status`: the latter can call a working token invalid.
+    if (!rest.authLogin(gh)) {
+        return { guards: ['gh cannot reach the API (gh api user failed) — stopping the tick'], skipDispatch: true, fatal: true };
     }
 
     if (dryRun) {
         guards.push(`labels: would ensure ${LABELS.map((l) => l[0]).join(', ')}`);
     } else {
         for (const [name, color, description] of LABELS) {
-            gh(['label', 'create', name, '--color', color, '--description', description], { allowFail: true });
+            rest.ensureLabel(gh, name, color, description);
         }
     }
 
@@ -231,8 +233,7 @@ function minutesSinceChange(worktreePath, now, depth = 0) {
 // ── assess ───────────────────────────────────────────────────────────────────────
 
 function repoSlug() {
-    const r = gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], { allowFail: true });
-    return r.ok ? r.out.trim() : '';
+    return rest.repoSlug(gh);
 }
 
 /**
@@ -262,10 +263,17 @@ function fetchIssueStates(numbers, slug) {
         try {
             payload = JSON.parse(r.out);
         } catch {
-            continue;
+            payload = null;
         }
         const repo = payload && payload.data && payload.data.repository;
-        if (!repo) continue;
+        if (!repo) {
+            // GraphQL refused (some environments block it): one REST read per number instead.
+            for (const n of chunk) {
+                const s = gh(['api', `repos/{owner}/{repo}/issues/${n}`, '--jq', '.state'], { allowFail: true });
+                states[n] = s.ok && s.out.trim() ? s.out.trim().toLowerCase() : 'unknown';
+            }
+            continue;
+        }
         for (const n of chunk) {
             const node = repo[`i${n}`];
             states[n] = node && node.state ? String(node.state).toLowerCase() : 'unknown';
@@ -293,7 +301,7 @@ function fetchScopedIssue(number) {
 
 function discoverEpicChildren(epic) {
     const subIssues = ghJson(['api', `repos/{owner}/{repo}/issues/${epic}/sub_issues`], []);
-    const bodyJson = ghJson(['issue', 'view', String(epic), '--json', 'body'], { body: '' });
+    const bodyJson = { body: rest.issueBody(gh, epic) };
     // Both sources are required: #2412 links 8 children natively with no task list, while #2371
     // and #2062 return [] from sub_issues and link children only through body task lists.
     return collectEpicChildren({ epicNumber: epic, subIssues, body: (bodyJson && bodyJson.body) || '' });
@@ -365,18 +373,14 @@ function main() {
     // ── issues ───────────────────────────────────────────────────────────────────
     // Unscoped: the label query IS the grooming gate, unless --no-agent-ready (title-gated) drops
     // it. Scoped: scope bypasses the label, except where --title reinstates it above.
-    const labelArgs = requireReady ? ['--label', L_.ready] : [];
     const issues = scope
         ? scopedIssues
-        : filterByTitle(ghJson(['issue', 'list', '--state', 'open', ...labelArgs, '--limit', '500',
-            '--json', 'number,title,labels,assignees'], [])
+        : filterByTitle(rest.listOpenIssues(gh, { label: requireReady ? L_.ready : null, limit: 500 })
             .map((i) => ({ ...i, labels: (i.labels || []).map((l) => (typeof l === 'string' ? l : l.name)) })), title);
 
     // ── PRs ──────────────────────────────────────────────────────────────────────
-    const openPrs = ghJson(['pr', 'list', '--state', 'open', '--limit', '200',
-        '--json', 'number,headRefName'], []);
-    const mergedPrs = ghJson(['pr', 'list', '--state', 'merged', '--limit', '500',
-        '--json', 'number,headRefName'], []);
+    const openPrs = rest.listPulls(gh, { state: 'open', limit: 200 });
+    const mergedPrs = rest.listPulls(gh, { state: 'merged', limit: 500 });
     const numbersOf = (prs) => prs.map((p) => branchIssueNumber(p.headRefName)).filter((n) => n !== null);
     const openPrIssueNumbers = numbersOf(openPrs);
     const mergedPrIssueNumbers = numbersOf(mergedPrs);
@@ -419,8 +423,7 @@ function main() {
         if (dispatch.length >= slots) break;
         // Authoritative per-candidate guard. The bulk lists above are a coarse pre-filter and
         // truncate on a repo with many merged PRs; this is what actually decides.
-        const existing = ghJson(['pr', 'list', '--state', 'all', '--limit', '20',
-            '--search', `head:${branchPrefix(candidate.number)}`, '--json', 'number,state,headRefName'], []);
+        const existing = rest.searchPullsByHead(gh, slug, branchPrefix(candidate.number), { limit: 20 });
         if (existing.length > 0) {
             skippedCandidates.push({ issue: candidate.number, reason: `PR #${existing[0].number} already exists` });
             continue;
@@ -449,8 +452,7 @@ function main() {
     // Shepherding these belongs to the pipeline now: /pr-unblock, /pr-review, /pr-ship each
     // derive their own picture. This tick only counts them so the report can say where the
     // delivered work went, without the per-PR comment fetches the babysit step used to make.
-    const ownedPrs = ghJson(['pr', 'list', '--state', 'open', '--label', L_.pipeline, '--limit', '100',
-        '--json', 'number,headRefName'], []);
+    const ownedPrs = rest.listPulls(gh, { state: 'open', label: L_.pipeline, limit: 100 });
     const { inScope: scopedPrs, outOfScope: outOfScopePrs } = filterPrsToScope(ownedPrs, scope);
 
     // ── watchdog ─────────────────────────────────────────────────────────────────

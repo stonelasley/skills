@@ -28,9 +28,9 @@ import {
     needsWorkRounds, maxReviewRounds, activeClaim, latestEscalation, fixerModel,
 } from './pr-pipeline.mjs';
 import { worktreePaths } from './dev-manager-tick.mjs';
+import * as rest from './gh-rest.mjs';
 
 const STALLED_MARKER = '.dev-manager-stalled';
-const PR_FIELDS = 'number,title,headRefName,headRefOid,isDraft,mergeable,reviewDecision,statusCheckRollup,body,labels';
 
 // ── shell helpers (argv arrays, never interpolated shell strings) ────────────────
 
@@ -52,8 +52,7 @@ function ghJson(argv, fallback) {
 }
 
 function repoSlug() {
-    const r = gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], { allowFail: true });
-    return r.ok ? r.out.trim() : '';
+    return rest.repoSlug(gh);
 }
 
 // ── batched per-PR detail: unresolved threads + comment bodies + fresh head oid ──
@@ -74,7 +73,21 @@ function fetchPrDetails(numbers, slug) {
         const query = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${fields}}}`;
         const payload = ghJson(['api', 'graphql', '-f', `query=${query}`, '-F', `owner=${owner}`, '-F', `name=${name}`], null);
         const repo = payload && payload.data && payload.data.repository;
-        if (!repo) continue;
+        if (!repo) {
+            // GraphQL refused (some environments block it): REST comments plus the cloud
+            // ccr/review_threads route. The head oid comes from the REST PR read. If thread state
+            // cannot be read either way it is null, which shipAssessment treats as a blocker.
+            for (const n of chunk) {
+                const conv = rest.pullConversation(gh, n);
+                details[n] = {
+                    headRefOid: null,
+                    unresolvedThreadCount: conv.unresolvedThreadCount,
+                    comments: conv.comments,
+                    commentBodies: conv.comments.map((c) => c.body),
+                };
+            }
+            continue;
+        }
         for (const n of chunk) {
             const node = repo[`p${n}`];
             if (!node) continue;
@@ -98,15 +111,15 @@ function fetchPrDetails(numbers, slug) {
 function adoptOrphans(slug, { dryRun, guards }) {
     const adopted = [];
     if (!slug) return adopted;
-    const mine = ghJson(['pr', 'list', '--state', 'open', '--author', '@me', '--limit', '100',
-        '--json', 'number,headRefName,body,labels'], []);
+    const login = rest.authLogin(gh);
+    if (!login) return adopted;
+    const mine = rest.listPulls(gh, { state: 'open', author: login, limit: 100 });
     const orphans = mine.filter(needsAdoption);
     if (orphans.length === 0) return adopted;
     if (dryRun) {
         guards.push(`adopt: would label ${orphans.map((p) => `#${p.number}`).join(' ')} ${PIPELINE_LABEL}`);
         return adopted;
     }
-    const login = (gh(['api', 'user', '--jq', '.login'], { allowFail: true }).out || '').trim();
     for (const pr of orphans) {
         // REST, not `gh pr edit`: the latter fails on this repo's Projects-classic GraphQL error.
         const labelled = gh(['api', '-X', 'POST', `repos/${slug}/issues/${pr.number}/labels`, '--input', '-'],
@@ -134,6 +147,8 @@ function moveIssueToQa(issueNumber, slug) {
     const itemQuery = 'query($owner:String!,$name:String!,$issue:Int!){repository(owner:$owner,name:$name){issue(number:$issue){projectItems(first:20){nodes{id project{id number}}}}}}';
     const payload = ghJson(['api', 'graphql', '-f', `query=${itemQuery}`,
         '-F', `owner=${owner}`, '-F', `name=${name}`, '-F', `issue=${issueNumber}`], null);
+    // Projects v2 has no REST API, so where GraphQL is refused the board move cannot happen.
+    if (!payload) return { moved: false, reason: 'GraphQL unavailable (Projects v2 has no REST API) — move the card by hand' };
     const nodes = (((((payload || {}).data || {}).repository || {}).issue || {}).projectItems || {}).nodes || [];
     const item = nodes.find((n) => n && n.project && n.project.number === PROJECT_NUMBER);
     if (!item) return { moved: false, reason: `issue #${issueNumber} is not on project ${PROJECT_NUMBER}` };
@@ -180,8 +195,9 @@ function main() {
     const { stage, prNumbers, live, dryRun, extraRound } = parsed;
     const guards = [];
 
-    if (!gh(['auth', 'status'], { allowFail: true }).ok) {
-        return emit({ ok: false, error: 'gh auth status failed', report: 'PR pipeline — ABORTED: gh auth status failed' });
+    // `gh api user`, not `gh auth status`: the latter can call a working token invalid.
+    if (!rest.authLogin(gh)) {
+        return emit({ ok: false, error: 'gh cannot reach the API', report: 'PR pipeline — ABORTED: gh api user failed' });
     }
     const slug = repoSlug();
 
@@ -192,15 +208,16 @@ function main() {
         ];
         for (const [lname, color, description] of labels) {
             if (dryRun) guards.push(`labels: would ensure ${lname}`);
-            else gh(['label', 'create', lname, '--color', color, '--description', description], { allowFail: true });
+            else rest.ensureLabel(gh, lname, color, description);
         }
     }
 
     const adopted = adoptOrphans(slug, { dryRun, guards });
 
     // The label boundary: only PRs the pipeline owns. Human and copilot PRs are never listed.
-    let prs = ghJson(['pr', 'list', '--state', 'open', '--label', PIPELINE_LABEL, '--limit', '100',
-        '--json', PR_FIELDS], []);
+    // REST: list, then the per-PR detail (mergeable, checks, review decision) the list omits.
+    let prs = rest.listPulls(gh, { state: 'open', label: PIPELINE_LABEL, limit: 100 })
+        .map((p) => rest.pullDetail(gh, p.number) || p);
 
     let scopeComplete = false;
     if (prNumbers) {
@@ -217,8 +234,8 @@ function main() {
     const unknownMergeable = [];
     prs = prs.map((pr) => {
         if (pr.mergeable !== 'UNKNOWN') return pr;
-        const rechecked = ghJson(['pr', 'view', String(pr.number), '--json', 'mergeable'], null);
-        return rechecked && rechecked.mergeable ? { ...pr, mergeable: rechecked.mergeable } : pr;
+        const rechecked = ghJson(['api', `repos/{owner}/{repo}/pulls/${pr.number}`], null);
+        return rechecked ? { ...pr, mergeable: rest.mergeableFromRest(rechecked.mergeable) } : pr;
     });
 
     const details = fetchPrDetails(prs.map((p) => p.number), slug);
@@ -334,7 +351,7 @@ function assessShip(base, prs, detailOf, scopeComplete, { live, dryRun, slug }) 
     if (candidate && live && !dryRun) {
         const porcelain = git(['worktree', 'list', '--porcelain'], { allowFail: true }).out;
         const paths = worktreePaths(porcelain);
-        const merge = gh(['pr', 'merge', String(candidate.pr), '--squash'], { allowFail: true });
+        const merge = rest.squashMerge(gh, candidate.pr);
         performed = { pr: candidate.pr, merged: merge.ok };
         if (!merge.ok) {
             performed.mergeError = merge.out.trim().slice(0, 300);

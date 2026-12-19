@@ -18,7 +18,10 @@ decides whether the merge is correct.
 The branch you are about to merge into is frequently not the branch the PR is built from.
 
 ```bash
-gh pr list --head "$(git branch --show-current)" --json number,baseRefName,mergeable,mergeStateStatus
+# REST (gh pr … needs GraphQL, which some environments block). mergeable: true/false/null (not computed yet)
+gh api "repos/{owner}/{repo}/pulls?head=$(gh api repos/{owner}/{repo} --jq .owner.login):$(git branch --show-current)" \
+  --jq '.[] | {number, base: .base.ref}'
+gh api repos/{owner}/{repo}/pulls/<n> --jq '{mergeable, mergeable_state}'
 git fetch origin --prune
 git merge --ff-only "origin/$(git branch --show-current)"   # sync local to the PR's actual head
 git rev-list --left-right --count "origin/$BASE"...HEAD     # confirm the divergence you expect
@@ -105,7 +108,7 @@ wait for it rather than skipping to the commit.
 ```bash
 git commit                   # state which side won on any semantic conflict, and why
 git push
-gh pr view <n> --json mergeable,mergeStateStatus
+gh api repos/{owner}/{repo}/pulls/<n> --jq '{mergeable, mergeable_state}'
 ```
 
 Follow the repo's CLAUDE.md for encoding, generated files and what to stage with code. If

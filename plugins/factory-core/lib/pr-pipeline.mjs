@@ -236,7 +236,9 @@ export function shipAssessment(pr, { unresolvedThreadCount = 0, marker = null } 
     // account authors these PRs, so it can never approve them itself. A human approving a
     // `reviewed-ok` PR is the deliberate final gate before merge-and-deploy.
     else if (pr.reviewDecision !== 'APPROVED') blockers.push('awaiting human approval');
-    if (unresolvedThreadCount > 0) blockers.push(`${unresolvedThreadCount} unresolved thread(s)`);
+    // null: thread state could not be read (no GraphQL and no ccr route) — never merge blind.
+    if (unresolvedThreadCount === null) blockers.push('review-thread state unknown');
+    else if (unresolvedThreadCount > 0) blockers.push(`${unresolvedThreadCount} unresolved thread(s)`);
     if (!marker) blockers.push('never reviewed');
     else if (marker.sha !== pr.headRefOid) blockers.push('review stale (new commits)');
     else if (marker.verdict !== 'ok') blockers.push('verdict=needs-work');

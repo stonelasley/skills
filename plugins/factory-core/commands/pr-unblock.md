@@ -70,12 +70,15 @@ For each entry in `babysit`, launch a background subagent with `model: '<fixerMo
 > **If `reason` is `checks`**, fix the cause of the failing CI check and push.
 >
 > **If `reason` is `draft-findings`**, work the unresolved-findings checklist in the PR body; when
-> every item is fixed and tests pass, update the body and run `gh pr ready <pr>`.
+> every item is fixed and tests pass, update the body (`gh api -X PATCH repos/{owner}/{repo}/pulls/<pr> -F body=@<file>`)
+> and mark it ready: `gh pr ready <pr>`, or where GraphQL is refused
+> `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/ready_for_review`.
 >
 > **If `reason` is `review`**, work the unresolved review threads.
 > If a `receiving-code-review` skill is installed, load it first.
 > 1. Fetch the unresolved threads: `gh api graphql` with
->    `pullRequest(number:<pr>){reviewThreads(first:100){nodes{id isResolved comments(first:20){nodes{path line body}}}}}`.
+>    `pullRequest(number:<pr>){reviewThreads(first:100){nodes{id isResolved comments(first:20){nodes{databaseId path line body}}}}}`.
+>    Where GraphQL is refused, use `gh api repos/{owner}/{repo}/pulls/<pr>/ccr/review_threads`.
 >    Read the latest `pr-review` marker comment too: its **Follow-ups (non-blocking)** list is not
 >    work for this run.
 > 2. For each thread, verify the finding against the code, then do one of:
@@ -90,7 +93,9 @@ For each entry in `babysit`, launch a background subagent with `model: '<fixerMo
 >    return `failed` with the failing tests as the note.
 > 5. Commit (`fix(<scope>): address PR review feedback`) and `git push`.
 > 6. Reply to every thread — what changed and the proof, or the pushback and its evidence — then
->    resolve it (GraphQL `resolveReviewThread`). This pipeline runs unattended: a resolved thread is
+>    resolve it. Reply over REST: `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/comments/<first comment id>/replies -f body=...`.
+>    Resolve with GraphQL `resolveReviewThread`, or where GraphQL is refused
+>    `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/comments/<first comment id>/resolve`. This pipeline runs unattended: a resolved thread is
 >    the machine-readable signal that feedback was handled, and `/pr-review` will not re-review
 >    while threads stay open.
 >

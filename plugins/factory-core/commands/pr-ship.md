@@ -53,8 +53,8 @@ pipeline, ready for your one-click approval"; until that click, this stage repor
 `awaiting human approval` and does nothing.
 
 Under `--live` (and not `--dry-run`) the collector squash-merges the one candidate
-(`gh pr merge --squash`; the remote branch auto-deletes), moves the delivered issue to the
-`board.qaStatus` column of the configured board via GraphQL (skipped when `board.number` is null), and removes the lane's
+(REST `PUT pulls/<n>/merge` with `merge_method=squash`; the remote branch auto-deletes when the repo setting is on), moves the delivered issue to the
+`board.qaStatus` column of the configured board via GraphQL (skipped when `board.number` is null; reported as not moved where GraphQL is refused, since Projects v2 has no REST API), and removes the lane's
 worktree and local branch (never a stalled or dirty one — those are kept and noted). The
 `performed` object records exactly what happened, including failures.
 
@@ -78,7 +78,7 @@ on the report's `Blocked:` lines.
 
 ## Important
 
-- **Never merge in shadow mode**, and never run `gh pr merge` by hand — the collector under
+- **Never merge in shadow mode**, and never merge by hand (`gh pr merge` or the merge API) — the collector under
   `--live` is the only merge path, because it checks every gate atomically with the merge.
 - Never touch PRs lacking the pipeline label (`labels.pipeline`).
 - Never merge more than one PR per tick, and never force anything: no `--admin`, no
