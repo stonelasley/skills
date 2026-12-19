@@ -37,31 +37,35 @@ timestamp `SINCE` for the start of the window, e.g. in PowerShell:
 
 ## Preflight
 
-1. Confirm `gh` is authenticated: `gh auth status`. If not, surface the error and stop.
-2. Resolve the grooming account login (used for idempotency):
-   `gh api user --jq .login` → call it `BOT_LOGIN`.
+1. Confirm `gh` can reach the API: `gh api user --jq .login` (not `gh auth status`, which can call a
+   working token invalid). If it fails, surface the error and stop. Use `gh api` (REST) for every
+   GitHub call below: `gh issue …` subcommands need GraphQL, which some environments block.
+2. Keep that login as `BOT_LOGIN` (used for idempotency).
 3. Ensure the label exists (idempotent — ignore "already exists" errors):
    ```bash
-   gh label create ready-for-agent --color 0E8A16 --description "Issue is well-specified enough for an autopilot agent to run unattended" 2>/dev/null || true
+   gh api -X POST repos/{owner}/{repo}/labels -f name=ready-for-agent -f color=0E8A16 \
+     -f description="Issue is well-specified enough for an autopilot agent to run unattended" >/dev/null 2>&1 || true
    ```
 
 ## Scan
 
 4. List candidate issues — open only, never PRs, created or updated in the window:
    ```bash
-   gh issue list --state open --search "updated:>=<SINCE>" --json number,title,url --limit 200
+   gh api "repos/{owner}/{repo}/issues?state=open&since=<SINCE>&sort=updated&per_page=100&page=1" \
+     --jq '[.[] | select(.pull_request | not) | {number, title, url: .html_url}]'
    ```
-   If the list is empty, report "No issues updated in the last <window>." and stop.
+   Page with `page=2`, `3`, … while a page returns 100 items (stop at 200 issues). If the list is empty, report "No issues updated in the last <window>." and stop.
 
 ## Per-issue assessment
 
 For each candidate, fetch the full issue once:
 
 ```bash
-gh issue view <n> --json number,title,body,labels,author,comments
+gh api repos/{owner}/{repo}/issues/<n> --jq '{number, title, body, labels: [.labels[].name], author: .user.login}'
+gh api "repos/{owner}/{repo}/issues/<n>/comments?per_page=100" --jq '[.[] | {author: .user.login, body, createdAt: .created_at}]'
 ```
 
-The `comments` array carries each comment's `author.login`, `body`, and `createdAt`.
+Each comment carries `author`, `body`, and `createdAt`.
 
 ### Step A — idempotency guard (check before assessing)
 
@@ -92,7 +96,7 @@ all four passes; a long rambling one with an open design question fails gate 4.
 
 ### Step C — take one action
 
-- **All gates pass** → `gh issue edit <n> --add-label ready-for-agent`
+- **All gates pass** → `echo '{"labels":["ready-for-agent"]}' | gh api -X POST repos/{owner}/{repo}/issues/<n>/labels --input -`
   (no-op if already present). Verdict: `ready`.
 - **Any gate fails** → post one clarifying comment (verdict: `clarified`). Do
   **not** apply the label. Body format:
@@ -107,7 +111,7 @@ all four passes; a long rambling one with an open design question fails gate 4.
   ```
   Post with:
   ```bash
-  gh issue comment <n> --body "$(cat <<'EOF'
+  gh api -X POST repos/{owner}/{repo}/issues/<n>/comments -f body="$(cat <<'EOF'
   <comment body>
   EOF
   )"

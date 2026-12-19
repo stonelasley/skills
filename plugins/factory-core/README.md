@@ -29,7 +29,8 @@ restarts. Run each as `/loop /<stage>` with no interval; ticks pace themselves.
 
 ## Requirements
 
-- `gh` (authenticated) and `git`; Node 20+; Python 3 for `board-trueup`.
+- `gh` (authenticated) and `git`; Node 20+; Python 3 for `board-trueup`. Everything but the Projects v2 board
+  moves uses `gh api` REST, so it works where GraphQL is blocked (e.g. Claude Code cloud sessions).
 - The **Workflow** tool, for the autopilot engine (not on every plan; see `/config`).
 
 ## Configure
