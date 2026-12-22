@@ -18,7 +18,8 @@ decides whether the merge is correct.
 The branch you are about to merge into is frequently not the branch the PR is built from.
 
 ```bash
-gh pr list --head "$(git branch --show-current)" --json number,baseRefName,mergeable,mergeStateStatus
+gh api "repos/{owner}/{repo}/pulls?state=open&head=$(gh api repos/{owner}/{repo} --jq .owner.login):$(git branch --show-current)" \
+  --jq '.[] | {number, base: .base.ref}'   # REST; mergeability: gh api repos/{owner}/{repo}/pulls/<n> --jq '{mergeable, mergeable_state}'
 git fetch origin --prune
 git merge --ff-only "origin/$(git branch --show-current)"   # sync local to the PR's actual head
 git rev-list --left-right --count "origin/$BASE"...HEAD     # confirm the divergence you expect
@@ -105,14 +106,14 @@ wait for it rather than skipping to the commit.
 ```bash
 git commit                   # state which side won on any semantic conflict, and why
 git push
-gh pr view <n> --json mergeable,mergeStateStatus
+gh api repos/{owner}/{repo}/pulls/<n> --jq '{mergeable, mergeable_state}'   # null = still computing; re-ask
 ```
 
 Follow the repo's CLAUDE.md for encoding, generated files and what to stage with code. If
 `.factory/unblocking-conflicted-prs.md` exists, read it before resolving: it holds this repo's
 conflict rules.
 
-Confirm `mergeable` has actually flipped off `CONFLICTING` before reporting the PR unblocked.
+Confirm `mergeable` is now `true` (REST; `MERGEABLE` in GraphQL), not `false`/`CONFLICTING`, before reporting the PR unblocked.
 
 ## Red flags
 

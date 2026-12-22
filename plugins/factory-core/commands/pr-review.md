@@ -44,6 +44,10 @@ format commands (when one is null, take it from the repo's CLAUDE.md or README).
 `.factory/pr-review.md` exists in the repo, read it now: it is this repo's addendum and wins where
 it conflicts with the generic text below.
 
+**GitHub calls:** use `gh api` REST (`repos/{owner}/{repo}/...`). `gh pr`/`gh issue`/`gh repo` and
+`gh api graphql` are refused in some environments (cloud sessions); where a step names GraphQL, the
+REST fallback beside it is the one to use there.
+
 ## 1. Collect
 
 ```bash
@@ -74,7 +78,7 @@ PR on request, or to re-review one after `--extra-round`.
 Before any review work on a `review` entry, claim its SHA:
 
 ```bash
-gh pr comment <n> --body "Review in progress at <headRefOid>.
+gh api repos/{owner}/{repo}/issues/<n>/comments -f body="Review in progress at <headRefOid>.
 
 <!-- pr-review-claim sha=<headRefOid> id=<8 random hex chars> -->"
 ```
@@ -92,7 +96,9 @@ hours.
 - **`never reviewed`:** the whole PR, `git diff origin/<base>...<headRefOid>`.
 - **`new commits since last review`:** give every review subagent three inputs:
   1. **Prior findings** — every review thread with its replies and resolution (`gh api graphql`
-     `reviewThreads { nodes { isResolved comments { nodes { path line body } } } }`) and the
+     `reviewThreads { nodes { isResolved comments { nodes { path line body } } } }`, or where GraphQL is
+     refused `gh api repos/{owner}/{repo}/pulls/<n>/ccr/review_threads` plus
+     `gh api repos/{owner}/{repo}/pulls/<n>/comments`) and the
      follow-up lists in earlier marker comments.
   2. **Delta** — `git diff <lastReviewedSha> <headRefOid>`. When `<base>` was merged in between,
      restrict it to the PR's own paths (`git diff --name-only origin/<base>...<headRefOid>`) and have
@@ -165,7 +171,7 @@ request was wrong.
 ## 5. Verdict
 
 After each review, before posting anything, re-read the head:
-`gh pr view <n> --json headRefOid`. If it moved mid-review, post **nothing** — the next tick
+`gh api repos/{owner}/{repo}/pulls/<n> --jq .head.sha`. If it moved mid-review, post **nothing** — the next tick
 re-reviews the new SHA. Otherwise:
 
 - **Zero blocking findings** → verdict `ok`.
@@ -203,7 +209,7 @@ then the marker, with `critical=` the count of blocking security/data-loss findi
 other blocking findings:
 
 ```bash
-gh pr comment <n> --body "Pipeline review round <round>: <verdict, one line>.
+gh api repos/{owner}/{repo}/issues/<n>/comments -f body="Pipeline review round <round>: <verdict, one line>.
 
 Follow-ups (non-blocking):
 - <path:line — defect>
@@ -211,7 +217,7 @@ Follow-ups (non-blocking):
 <!-- pr-review sha=<headRefOid> verdict=<ok|needs-work> critical=<c> high=<h> -->"
 ```
 
-Then set the labels (REST, which works where `gh pr edit` hits Projects-classic GraphQL errors;
+Then set the labels (REST: `gh pr edit` needs GraphQL;
 the DELETE 404s harmlessly when the label was absent):
 
 ```bash
@@ -231,7 +237,7 @@ until it lands.
 For each `escalate` entry, and for each rejected pushback from step 3, post once:
 
 ```bash
-gh pr comment <n> --body "Pipeline review: <rounds> needs-work rounds — stopping for a human decision.
+gh api repos/{owner}/{repo}/issues/<n>/comments -f body="Pipeline review: <rounds> needs-work rounds — stopping for a human decision.
 Open blocking findings: <one line each, or none>.
 Recommendation: <merge with the follow-ups | one more round | rethink the approach>, because <reason>.
 

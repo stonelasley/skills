@@ -31,7 +31,7 @@ python -I "${CLAUDE_PLUGIN_ROOT}/skills/board-trueup/scripts/trueup.py" [--dry-r
 - The script looks up the Status field and option IDs by name on every run, so renaming an option on the board fails loudly instead of putting cards in the wrong column.
 - It fetches the whole board; a 2,000-issue board takes 1–2 minutes. Give the command a timeout of at least 5 minutes.
 
-The script uses `gh api graphql` directly (`gh project` is missing from some installs), so don't swap it for `gh project item-edit`.
+The script uses `gh api graphql` directly (`gh project` is missing from some installs), so don't swap it for `gh project item-edit`. Projects v2 has no REST API, so this skill cannot run where GraphQL is refused (cloud sessions); report that and stop.
 
 ## Report
 

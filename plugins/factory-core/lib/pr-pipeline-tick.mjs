@@ -28,15 +28,15 @@ import {
     needsWorkRounds, maxReviewRounds, activeClaim, latestEscalation, fixerModel,
 } from './pr-pipeline.mjs';
 import { worktreePaths } from './dev-manager-tick.mjs';
+import { makeGithub } from './github.mjs';
 
 const STALLED_MARKER = '.dev-manager-stalled';
-const PR_FIELDS = 'number,title,headRefName,headRefOid,isDraft,mergeable,reviewDecision,statusCheckRollup,body,labels';
 
 // ── shell helpers (argv arrays, never interpolated shell strings) ────────────────
 
 function run(cmd, argv, { allowFail = false, input } = {}) {
     try {
-        return { ok: true, out: execFileSync(cmd, argv, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, input }) };
+        return { ok: true, out: execFileSync(cmd, argv, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, input, stdio: ['pipe', 'pipe', 'pipe'] }) };
     } catch (err) {
         if (!allowFail) throw err;
         return { ok: false, out: String((err && (err.stdout || err.message)) || '') };
@@ -45,6 +45,8 @@ function run(cmd, argv, { allowFail = false, input } = {}) {
 const git = (argv, opts) => run('git', argv, opts);
 const gh = (argv, opts) => run('gh', argv, opts);
 
+const GH = makeGithub((argv, opts) => gh(argv, opts));
+
 function ghJson(argv, fallback) {
     const r = gh(argv, { allowFail: true });
     if (!r.ok) return fallback;
@@ -52,8 +54,7 @@ function ghJson(argv, fallback) {
 }
 
 function repoSlug() {
-    const r = gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], { allowFail: true });
-    return r.ok ? r.out.trim() : '';
+    return GH.slug();
 }
 
 // ── batched per-PR detail: unresolved threads + comment bodies + fresh head oid ──
@@ -63,31 +64,7 @@ function repoSlug() {
 // re-triggering babysitting forever.
 
 function fetchPrDetails(numbers, slug) {
-    const details = {};
-    const unique = [...new Set(numbers)].filter((n) => Number.isInteger(n));
-    if (unique.length === 0 || !slug) return details;
-    const [owner, name] = slug.split('/');
-    for (let i = 0; i < unique.length; i += 50) {
-        const chunk = unique.slice(i, i + 50);
-        const fields = chunk.map((n) =>
-            `p${n}: pullRequest(number: ${n}) { headRefOid reviewThreads(first: 100) { nodes { isResolved } } comments(last: 100) { nodes { body createdAt } } }`).join('\n');
-        const query = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${fields}}}`;
-        const payload = ghJson(['api', 'graphql', '-f', `query=${query}`, '-F', `owner=${owner}`, '-F', `name=${name}`], null);
-        const repo = payload && payload.data && payload.data.repository;
-        if (!repo) continue;
-        for (const n of chunk) {
-            const node = repo[`p${n}`];
-            if (!node) continue;
-            const comments = (node.comments.nodes || []).map((c) => ({ body: (c && c.body) || '', createdAt: c && c.createdAt }));
-            details[n] = {
-                headRefOid: node.headRefOid,
-                unresolvedThreadCount: (node.reviewThreads.nodes || []).filter((t) => t && !t.isResolved).length,
-                comments,
-                commentBodies: comments.map((c) => c.body),
-            };
-        }
-    }
-    return details;
+    return GH.prDetails(numbers, slug);
 }
 
 // ── adoption (every stage) ───────────────────────────────────────────────────────
@@ -98,8 +75,7 @@ function fetchPrDetails(numbers, slug) {
 function adoptOrphans(slug, { dryRun, guards }) {
     const adopted = [];
     if (!slug) return adopted;
-    const mine = ghJson(['pr', 'list', '--state', 'open', '--author', '@me', '--limit', '100',
-        '--json', 'number,headRefName,body,labels'], []);
+    const mine = GH.listPrs({ state: 'open', author: '@me', limit: 100 });
     const orphans = mine.filter(needsAdoption);
     if (orphans.length === 0) return adopted;
     if (dryRun) {
@@ -180,8 +156,8 @@ function main() {
     const { stage, prNumbers, live, dryRun, extraRound } = parsed;
     const guards = [];
 
-    if (!gh(['auth', 'status'], { allowFail: true }).ok) {
-        return emit({ ok: false, error: 'gh auth status failed', report: 'PR pipeline — ABORTED: gh auth status failed' });
+    if (!GH.login()) {
+        return emit({ ok: false, error: 'gh api user failed', report: 'PR pipeline — ABORTED: gh is not authenticated (gh api user failed)' });
     }
     const slug = repoSlug();
 
@@ -192,15 +168,14 @@ function main() {
         ];
         for (const [lname, color, description] of labels) {
             if (dryRun) guards.push(`labels: would ensure ${lname}`);
-            else gh(['label', 'create', lname, '--color', color, '--description', description], { allowFail: true });
+            else GH.createLabel(lname, color, description);
         }
     }
 
     const adopted = adoptOrphans(slug, { dryRun, guards });
 
     // The label boundary: only PRs the pipeline owns. Human and copilot PRs are never listed.
-    let prs = ghJson(['pr', 'list', '--state', 'open', '--label', PIPELINE_LABEL, '--limit', '100',
-        '--json', PR_FIELDS], []);
+    let prs = GH.listPrsFull({ state: 'open', label: PIPELINE_LABEL, limit: 100 });
 
     let scopeComplete = false;
     if (prNumbers) {
@@ -217,11 +192,13 @@ function main() {
     const unknownMergeable = [];
     prs = prs.map((pr) => {
         if (pr.mergeable !== 'UNKNOWN') return pr;
-        const rechecked = ghJson(['pr', 'view', String(pr.number), '--json', 'mergeable'], null);
-        return rechecked && rechecked.mergeable ? { ...pr, mergeable: rechecked.mergeable } : pr;
+        const rechecked = GH.mergeable(pr.number);
+        return rechecked !== 'UNKNOWN' ? { ...pr, mergeable: rechecked } : pr;
     });
 
     const details = fetchPrDetails(prs.map((p) => p.number), slug);
+    const blindThreads = Object.entries(details).filter(([, d]) => d.threadsUnknown).map(([n]) => `#${n}`);
+    if (blindThreads.length) guards.push(`threads: resolution unknown for ${blindThreads.join(' ')} (no GraphQL or ccr route) — counted as 0; check before shipping`);
     const detailOf = (pr) => details[pr.number] ||
         { headRefOid: pr.headRefOid, unresolvedThreadCount: 0, comments: [], commentBodies: [] };
     // The GraphQL head oid is fresher than the list's; a push between the two reads would
@@ -334,7 +311,7 @@ function assessShip(base, prs, detailOf, scopeComplete, { live, dryRun, slug }) 
     if (candidate && live && !dryRun) {
         const porcelain = git(['worktree', 'list', '--porcelain'], { allowFail: true }).out;
         const paths = worktreePaths(porcelain);
-        const merge = gh(['pr', 'merge', String(candidate.pr), '--squash'], { allowFail: true });
+        const merge = GH.squashMerge(candidate.pr);
         performed = { pr: candidate.pr, merged: merge.ok };
         if (!merge.ok) {
             performed.mergeError = merge.out.trim().slice(0, 300);

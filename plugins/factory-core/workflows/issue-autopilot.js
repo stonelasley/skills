@@ -284,7 +284,8 @@ async function specifyAndPlan() {
         inWorktree(askedNote
             + `Produce the planning artifacts for GitHub issue #${issue} — spec.md, plan.md and tasks.md — in this one task. Work through the steps in order.\n\n`
             + steps.map((s, i) => `STEP ${i + 1} — ${s}`).join('\n\n') + `\n\n`
-            + `Commit the artifacts on the branch (\`git add ${SPECS_DIR}\` then \`git commit\`). Do not push.\n`
+            + `Format the artifacts with ${cmd('format', 'the formatter, if the repo has one')} (CI often format-checks docs too), `
+            + `then commit them on the branch (\`git add ${SPECS_DIR}\` then \`git commit\`). Do not push.\n`
             + `Return branch, the absolute specFile path, featureDir, answered[], needsInput[], selfCheck[], tasksMd.`),
         { schema: PLAN_SCHEMA,
           stub: {
@@ -354,6 +355,8 @@ async function reviewLoop(ctx) {
                 + (checks ? `THEN run each of these deterministic checks:\n${checks}` : '')
                 + `THEN review \`git diff origin/${BASE}...HEAD\` yourself. ` + rubric
                 + `Do NOT invoke the \`/code-review\` command: it forks an agent into the session's own checkout, not this worktree.\n`
+                + `SEVERITY FLOOR: a test that would still pass with the feature removed or broken (vacuous assertion, negative check on a value that may be absent, `
+                + `mocked-away subject) is HIGH, never LOW — it ships unverified behaviour.\n`
                 + `READ-ONLY — change no files. Return every finding as JSON with severity, file, line, issue, recommendation.`),
             { schema: REVIEW_SCHEMA, stub: {
                 findings: A._dryReviewPersist

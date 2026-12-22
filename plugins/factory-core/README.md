@@ -91,6 +91,14 @@ one of three ways:
 Then follow `<plugin root>/commands/<name>.md` with that root in place of `${CLAUDE_PLUGIN_ROOT}`,
 directly or through thin `.claude/commands/` shims.
 
+## GitHub access
+
+Everything uses `gh api` REST (`lib/github.mjs`), because `gh pr|issue|repo` and GraphQL are refused
+in cloud sessions. Two batched lookups try GraphQL first for speed and fall back to REST. Review-thread
+resolution falls back to the cloud-only `pulls/<n>/ccr/review_threads` route; where neither works the
+tick reports it as a guard. Board moves (Projects v2) have no REST API: they need GraphQL and are
+skipped without it, as is `board-trueup`.
+
 ## Test
 
 ```

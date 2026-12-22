@@ -31,6 +31,10 @@ CLAUDE.md or README). Substitute them into the fixer brief. If `.factory/pr-unbl
 the repo, read it now and append it to the fixer brief: it is this repo's addendum and wins where it
 conflicts with the generic text below.
 
+**GitHub calls:** use `gh api` REST (`repos/{owner}/{repo}/...`). `gh pr`/`gh issue`/`gh repo` and
+`gh api graphql` are refused in some environments (cloud sessions); where a step names GraphQL, the
+REST fallback beside it is the one to use there.
+
 ## 1. Collect
 
 ```bash
@@ -70,12 +74,16 @@ For each entry in `babysit`, launch a background subagent with `model: '<fixerMo
 > **If `reason` is `checks`**, fix the cause of the failing CI check and push.
 >
 > **If `reason` is `draft-findings`**, work the unresolved-findings checklist in the PR body; when
-> every item is fixed and tests pass, update the body and run `gh pr ready <pr>`.
+> every item is fixed and tests pass, update the body and mark it ready: GraphQL `markPullRequestReadyForReview`, or in cloud sessions
+> `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/ready_for_review`.
 >
 > **If `reason` is `review`**, work the unresolved review threads.
 > If a `receiving-code-review` skill is installed, load it first.
 > 1. Fetch the unresolved threads: `gh api graphql` with
->    `pullRequest(number:<pr>){reviewThreads(first:100){nodes{id isResolved comments(first:20){nodes{path line body}}}}}`.
+>    `pullRequest(number:<pr>){reviewThreads(first:100){nodes{id isResolved comments(first:20){nodes{path line body}}}}}`,
+>    or where GraphQL is refused `gh api repos/{owner}/{repo}/pulls/<pr>/ccr/review_threads` (unresolved =
+>    `resolved: false`; bodies via `gh api repos/{owner}/{repo}/pulls/comments/<comment_id>`). Resolve a
+>    thread with `resolveReviewThread`, or `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/comments/<comment_id>/resolve`.
 >    Read the latest `pr-review` marker comment too: its **Follow-ups (non-blocking)** list is not
 >    work for this run.
 > 2. For each thread, verify the finding against the code, then do one of:

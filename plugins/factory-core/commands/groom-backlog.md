@@ -49,7 +49,8 @@ timestamp `SINCE` for the start of the window, e.g. in PowerShell:
 
 4. List candidate issues — open only, never PRs, created or updated in the window:
    ```bash
-   gh issue list --state open --search "updated:>=<SINCE>" --json number,title,url --limit 200
+   gh api "repos/{owner}/{repo}/issues?state=open&since=<SINCE>&per_page=100" \
+     --jq '.[] | select(.pull_request | not) | {number, title, url: .html_url}'
    ```
    If the list is empty, report "No issues updated in the last <window>." and stop.
 
@@ -58,10 +59,11 @@ timestamp `SINCE` for the start of the window, e.g. in PowerShell:
 For each candidate, fetch the full issue once:
 
 ```bash
-gh issue view <n> --json number,title,body,labels,author,comments
+gh api repos/{owner}/{repo}/issues/<n>            # number, title, body, labels, user.login
+gh api repos/{owner}/{repo}/issues/<n>/comments   # user.login, body, created_at
 ```
 
-The `comments` array carries each comment's `author.login`, `body`, and `createdAt`.
+(REST: `gh issue view` needs GraphQL, which some environments refuse.)
 
 ### Step A — idempotency guard (check before assessing)
 
@@ -69,7 +71,7 @@ The `comments` array carries each comment's `author.login`, `body`, and `created
   `<!-- groom-backlog:clarify -->` (these are this command's own clarifying
   comments).
 - If such a comment exists **and** no comment authored by anyone other than
-  `BOT_LOGIN` has a later `createdAt` → the author has not answered the open
+  `BOT_LOGIN` has a later `created_at` → the author has not answered the open
   questions yet. **Skip** this issue (verdict: `skipped — awaiting reply`). Do not
   re-comment.
 - Otherwise (the author has replied since the marker, or there is no prior marked
@@ -92,7 +94,7 @@ all four passes; a long rambling one with an open design question fails gate 4.
 
 ### Step C — take one action
 
-- **All gates pass** → `gh issue edit <n> --add-label ready-for-agent`
+- **All gates pass** → `gh api -X POST repos/{owner}/{repo}/issues/<n>/labels -f 'labels[]=ready-for-agent'`
   (no-op if already present). Verdict: `ready`.
 - **Any gate fails** → post one clarifying comment (verdict: `clarified`). Do
   **not** apply the label. Body format:
@@ -107,7 +109,7 @@ all four passes; a long rambling one with an open design question fails gate 4.
   ```
   Post with:
   ```bash
-  gh issue comment <n> --body "$(cat <<'EOF'
+  gh api repos/{owner}/{repo}/issues/<n>/comments -f body="$(cat <<'EOF'
   <comment body>
   EOF
   )"

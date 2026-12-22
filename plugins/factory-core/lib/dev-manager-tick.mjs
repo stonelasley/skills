@@ -56,6 +56,7 @@ import {
     chooseWake,
 } from './dev-manager-select.mjs';
 import { CONFIG } from './config.mjs';
+import { makeGithub } from './github.mjs';
 
 const BASE = CONFIG.defaultBranch;
 
@@ -78,7 +79,7 @@ const MAX_NAMED_ON_A_LINE = 6;
 
 function run(cmd, argv, { allowFail = false } = {}) {
     try {
-        return { ok: true, out: execFileSync(cmd, argv, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }) };
+        return { ok: true, out: execFileSync(cmd, argv, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] }) };
     } catch (err) {
         if (!allowFail) throw err;
         return { ok: false, out: String((err && (err.stdout || err.message)) || '') };
@@ -87,6 +88,8 @@ function run(cmd, argv, { allowFail = false } = {}) {
 
 const git = (argv, opts) => run('git', argv, opts);
 const gh = (argv, opts) => run('gh', argv, opts);
+
+const GH = makeGithub((argv, opts) => gh(argv, opts));
 
 function ghJson(argv, fallback) {
     const r = gh(argv, { allowFail: true });
@@ -112,15 +115,15 @@ function preflight({ dryRun }) {
     const guards = [];
     let skipDispatch = false;
 
-    if (!gh(['auth', 'status'], { allowFail: true }).ok) {
-        return { guards: ['gh auth status failed — stopping the tick'], skipDispatch: true, fatal: true };
+    if (!GH.login()) {
+        return { guards: ['gh api user failed (gh not authenticated) — stopping the tick'], skipDispatch: true, fatal: true };
     }
 
     if (dryRun) {
         guards.push(`labels: would ensure ${LABELS.map((l) => l[0]).join(', ')}`);
     } else {
         for (const [name, color, description] of LABELS) {
-            gh(['label', 'create', name, '--color', color, '--description', description], { allowFail: true });
+            GH.createLabel(name, color, description);
         }
     }
 
@@ -231,8 +234,7 @@ function minutesSinceChange(worktreePath, now, depth = 0) {
 // ── assess ───────────────────────────────────────────────────────────────────────
 
 function repoSlug() {
-    const r = gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], { allowFail: true });
-    return r.ok ? r.out.trim() : '';
+    return GH.slug();
 }
 
 /**
@@ -247,31 +249,7 @@ function repoSlug() {
  * fall through to 'unknown'.
  */
 function fetchIssueStates(numbers, slug) {
-    const states = {};
-    const unique = [...new Set(numbers)].filter((n) => Number.isInteger(n));
-    if (unique.length === 0 || !slug) return states;
-    const [owner, name] = slug.split('/');
-
-    for (let i = 0; i < unique.length; i += 100) {
-        const chunk = unique.slice(i, i + 100);
-        const fields = chunk.map((n) => `i${n}: issue(number: ${n}) { state }`).join('\n');
-        const query = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${fields}}}`;
-        const r = gh(['api', 'graphql', '-f', `query=${query}`, '-F', `owner=${owner}`, '-F', `name=${name}`],
-            { allowFail: true });
-        let payload = null;
-        try {
-            payload = JSON.parse(r.out);
-        } catch {
-            continue;
-        }
-        const repo = payload && payload.data && payload.data.repository;
-        if (!repo) continue;
-        for (const n of chunk) {
-            const node = repo[`i${n}`];
-            states[n] = node && node.state ? String(node.state).toLowerCase() : 'unknown';
-        }
-    }
-    return states;
+    return GH.issueStates(numbers, slug);
 }
 
 function fetchScopedIssue(number) {
@@ -293,7 +271,7 @@ function fetchScopedIssue(number) {
 
 function discoverEpicChildren(epic) {
     const subIssues = ghJson(['api', `repos/{owner}/{repo}/issues/${epic}/sub_issues`], []);
-    const bodyJson = ghJson(['issue', 'view', String(epic), '--json', 'body'], { body: '' });
+    const bodyJson = { body: GH.issueBody(epic) };
     // Both sources are required: #2412 links 8 children natively with no task list, while #2371
     // and #2062 return [] from sub_issues and link children only through body task lists.
     return collectEpicChildren({ epicNumber: epic, subIssues, body: (bodyJson && bodyJson.body) || '' });
@@ -368,15 +346,12 @@ function main() {
     const labelArgs = requireReady ? ['--label', L_.ready] : [];
     const issues = scope
         ? scopedIssues
-        : filterByTitle(ghJson(['issue', 'list', '--state', 'open', ...labelArgs, '--limit', '500',
-            '--json', 'number,title,labels,assignees'], [])
+        : filterByTitle(GH.listIssues({ label: requireReady ? L_.ready : null, limit: 500 })
             .map((i) => ({ ...i, labels: (i.labels || []).map((l) => (typeof l === 'string' ? l : l.name)) })), title);
 
     // ── PRs ──────────────────────────────────────────────────────────────────────
-    const openPrs = ghJson(['pr', 'list', '--state', 'open', '--limit', '200',
-        '--json', 'number,headRefName'], []);
-    const mergedPrs = ghJson(['pr', 'list', '--state', 'merged', '--limit', '500',
-        '--json', 'number,headRefName'], []);
+    const openPrs = GH.listPrs({ state: 'open', limit: 200 });
+    const mergedPrs = GH.listPrs({ state: 'merged', limit: 500 });
     const numbersOf = (prs) => prs.map((p) => branchIssueNumber(p.headRefName)).filter((n) => n !== null);
     const openPrIssueNumbers = numbersOf(openPrs);
     const mergedPrIssueNumbers = numbersOf(mergedPrs);
@@ -419,8 +394,7 @@ function main() {
         if (dispatch.length >= slots) break;
         // Authoritative per-candidate guard. The bulk lists above are a coarse pre-filter and
         // truncate on a repo with many merged PRs; this is what actually decides.
-        const existing = ghJson(['pr', 'list', '--state', 'all', '--limit', '20',
-            '--search', `head:${branchPrefix(candidate.number)}`, '--json', 'number,state,headRefName'], []);
+        const existing = GH.prsByHead(branchPrefix(candidate.number), slug);
         if (existing.length > 0) {
             skippedCandidates.push({ issue: candidate.number, reason: `PR #${existing[0].number} already exists` });
             continue;
@@ -449,8 +423,7 @@ function main() {
     // Shepherding these belongs to the pipeline now: /pr-unblock, /pr-review, /pr-ship each
     // derive their own picture. This tick only counts them so the report can say where the
     // delivered work went, without the per-PR comment fetches the babysit step used to make.
-    const ownedPrs = ghJson(['pr', 'list', '--state', 'open', '--label', L_.pipeline, '--limit', '100',
-        '--json', 'number,headRefName'], []);
+    const ownedPrs = GH.listPrs({ state: 'open', label: L_.pipeline, limit: 100 });
     const { inScope: scopedPrs, outOfScope: outOfScopePrs } = filterPrsToScope(ownedPrs, scope);
 
     // ── watchdog ─────────────────────────────────────────────────────────────────

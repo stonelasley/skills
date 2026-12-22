@@ -41,7 +41,7 @@ command fails, report its error and stop.
 `closed`, ask whether to continue. Capture `<title>`.
 
 ### 4. Move the issue to in-progress (best effort)
-Only when `<config>.board.number` is set. Using `gh api graphql` against Projects v2: find the
+Only when `<config>.board.number` is set and GraphQL is available (Projects v2 has no REST API; skip with a note where it is refused). Using `gh api graphql` against Projects v2: find the
 issue's item on that project, the single-select field named `board.statusField`, and its
 "In Progress" option; set it with `updateProjectV2ItemFieldValue`. If anything cannot be determined
 confidently, report "could not update the board (reason)" and continue. Never stop the run for this.

@@ -145,3 +145,11 @@ test('prompts use REST, not GraphQL-backed gh porcelain or EnterWorktree', async
     assert.doesNotMatch(all, /FIRST tool call is EnterWorktree/);
     assert.match(all, /gh api -X POST repos\/\{owner\}\/\{repo\}\/pulls/);
 });
+
+test('planner formats its artifacts; review floors vacuous tests at HIGH', async () => {
+    const config = { commands: { format: 'npm run format' } };
+    const { agentCalls } = await runEngine({ issue: 10, title: 't', config }, { onAgent: () => agentSuperset() });
+    const byLabel = Object.fromEntries(agentCalls.map((c) => [c.opts.label, c.prompt]));
+    assert.match(byLabel['specify-and-plan'], /Format the artifacts with `npm run format`/);
+    assert.match(byLabel['code-review-1'], /SEVERITY FLOOR[^\n]*still pass with the feature removed/);
+});
