@@ -31,10 +31,10 @@ def load_config():
 
 
 def repo_slug():
-    r = subprocess.run(["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
+    r = subprocess.run(["gh", "api", "repos/{owner}/{repo}", "--jq", ".full_name"],
                        capture_output=True, text=True, encoding="utf-8")
     if r.returncode != 0:
-        sys.exit(f"gh repo view failed: {r.stderr.strip()}")
+        sys.exit(f"gh api repos/{{owner}}/{{repo}} failed: {r.stderr.strip()}")
     return r.stdout.strip()
 
 

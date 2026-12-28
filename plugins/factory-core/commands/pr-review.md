@@ -44,6 +44,10 @@ format commands (when one is null, take it from the repo's CLAUDE.md or README).
 `.factory/pr-review.md` exists in the repo, read it now: it is this repo's addendum and wins where
 it conflicts with the generic text below.
 
+**GitHub calls:** use `gh api` REST (`repos/{owner}/{repo}/...`). `gh pr`/`gh issue`/`gh repo` and
+`gh api graphql` are refused in some environments (cloud sessions); where a step names GraphQL, the
+REST fallback beside it is the one to use there.
+
 ## 1. Collect
 
 ```bash
@@ -92,8 +96,9 @@ hours.
 - **`never reviewed`:** the whole PR, `git diff origin/<base>...<headRefOid>`.
 - **`new commits since last review`:** give every review subagent three inputs:
   1. **Prior findings** — every review thread with its replies and resolution (`gh api graphql`
-     `reviewThreads { nodes { isResolved comments { nodes { path line body } } } }`; where GraphQL
-     is refused, `gh api repos/{owner}/{repo}/pulls/<n>/ccr/review_threads`) and the
+     `reviewThreads { nodes { isResolved comments { nodes { path line body } } } }`, or where GraphQL is
+     refused `gh api repos/{owner}/{repo}/pulls/<n>/ccr/review_threads` plus
+     `gh api repos/{owner}/{repo}/pulls/<n>/comments`) and the
      follow-up lists in earlier marker comments.
   2. **Delta** — `git diff <lastReviewedSha> <headRefOid>`. When `<base>` was merged in between,
      restrict it to the PR's own paths (`git diff --name-only origin/<base>...<headRefOid>`) and have

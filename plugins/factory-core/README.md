@@ -79,10 +79,26 @@ false alarms — instead of forking the plugin.
 /plugin install factory-core@st1-skills
 ```
 
-Cloud sessions (claude.ai/code) do not load marketplaces a repo declares in its settings. To use the
-pipeline there, vendor the plugin into the repo and add thin `.claude/commands/` shims that tell the
-model to follow `plugins/factory-core/commands/<name>.md` with `plugins/factory-core` in place of
-`${CLAUDE_PLUGIN_ROOT}`.
+Cloud sessions (claude.ai/code) do not load marketplaces a repo declares in its settings, and the
+Workflow tool loads scripts only from inside the working directory. Put the plugin inside the repo,
+one of three ways:
+
+- **Setup-script clone (no committed copy):** in the cloud environment's setup script,
+  `git clone --depth 1 https://github.com/stonelasley/skills <repo>/.factory/vendor/skills`, and
+  gitignore `.factory/vendor/`. The plugin root is then `.factory/vendor/skills/plugins/factory-core`.
+- **Submodule:** pinned to a skills commit; make sure the checkout initialises it.
+- **Committed copy:** simplest, but every fix must be copied in by hand.
+
+Then follow `<plugin root>/commands/<name>.md` with that root in place of `${CLAUDE_PLUGIN_ROOT}`,
+directly or through thin `.claude/commands/` shims.
+
+## GitHub access
+
+The tick scripts use `gh api` REST (`lib/gh-rest.mjs`), because `gh pr|issue|repo` and GraphQL are refused
+in cloud sessions. Two batched lookups try GraphQL first for speed and fall back to REST. Review-thread
+resolution falls back to the cloud-only `pulls/<n>/ccr/review_threads` route; where neither works the
+tick reports it as a guard. Board moves (Projects v2) have no REST API: they need GraphQL and are
+skipped without it, as is `board-trueup`.
 
 ## Test
 

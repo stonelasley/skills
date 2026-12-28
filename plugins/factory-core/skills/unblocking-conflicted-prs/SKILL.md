@@ -19,7 +19,7 @@ The branch you are about to merge into is frequently not the branch the PR is bu
 
 ```bash
 # REST (gh pr … needs GraphQL, which some environments block). mergeable: true/false/null (not computed yet)
-gh api "repos/{owner}/{repo}/pulls?head=$(gh api repos/{owner}/{repo} --jq .owner.login):$(git branch --show-current)" \
+gh api "repos/{owner}/{repo}/pulls?state=open&head=$(gh api repos/{owner}/{repo} --jq .owner.login):$(git branch --show-current)" \
   --jq '.[] | {number, base: .base.ref}'
 gh api repos/{owner}/{repo}/pulls/<n> --jq '{mergeable, mergeable_state}'
 git fetch origin --prune
@@ -108,14 +108,14 @@ wait for it rather than skipping to the commit.
 ```bash
 git commit                   # state which side won on any semantic conflict, and why
 git push
-gh api repos/{owner}/{repo}/pulls/<n> --jq '{mergeable, mergeable_state}'
+gh api repos/{owner}/{repo}/pulls/<n> --jq '{mergeable, mergeable_state}'   # null = still computing; re-ask
 ```
 
 Follow the repo's CLAUDE.md for encoding, generated files and what to stage with code. If
 `.factory/unblocking-conflicted-prs.md` exists, read it before resolving: it holds this repo's
 conflict rules.
 
-Confirm `mergeable` has actually flipped off `CONFLICTING` before reporting the PR unblocked.
+Confirm `mergeable` is now `true` (REST; `MERGEABLE` in GraphQL), not `false`/`CONFLICTING`, before reporting the PR unblocked.
 
 ## Red flags
 

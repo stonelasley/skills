@@ -55,6 +55,10 @@ prints the merged result): base branch, label names, priority tiers, and `dispat
 Workflow each issue runs on, chosen by its labels. If `.factory/dev-manager.md` exists in the repo,
 read it now: it is this repo's addendum and wins where it conflicts with the generic text below.
 
+**GitHub calls:** use `gh api` REST (`repos/{owner}/{repo}/...`). `gh pr`/`gh issue`/`gh repo` and
+`gh api graphql` are refused in some environments (cloud sessions); where a step names GraphQL, the
+REST fallback beside it is the one to use there.
+
 ## 1. Collect
 
 Run the collector. It is the tick's only assessment step:

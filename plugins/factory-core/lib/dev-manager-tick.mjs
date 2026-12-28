@@ -79,7 +79,7 @@ const MAX_NAMED_ON_A_LINE = 6;
 
 function run(cmd, argv, { allowFail = false } = {}) {
     try {
-        return { ok: true, out: execFileSync(cmd, argv, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }) };
+        return { ok: true, out: execFileSync(cmd, argv, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] }) };
     } catch (err) {
         if (!allowFail) throw err;
         return { ok: false, out: String((err && (err.stdout || err.message)) || '') };

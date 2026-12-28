@@ -41,7 +41,7 @@ command fails, report its error and stop.
 `closed`, ask whether to continue. Capture `<title>`.
 
 ### 4. Move the issue to in-progress (best effort)
-Only when `<config>.board.number` is set. Using `gh api graphql` against Projects v2: find the
+Only when `<config>.board.number` is set and GraphQL is available (Projects v2 has no REST API; skip with a note where it is refused). Using `gh api graphql` against Projects v2: find the
 issue's item on that project, the single-select field named `board.statusField`, and its
 "In Progress" option; set it with `updateProjectV2ItemFieldValue`. If anything cannot be determined
 confidently, report "could not update the board (reason)" and continue. Never stop the run for this.
@@ -56,8 +56,11 @@ Workflow({ name: 'factory-core:issue-autopilot',
 
 If the named launch fails to resolve, use
 `Workflow({ scriptPath: '${CLAUDE_PLUGIN_ROOT}/workflows/issue-autopilot.js', args: <same args> })`.
-If the Workflow tool refuses that path (it loads scripts only from the working directory or added
-directories, e.g. a plugin outside the repo), copy the file into your scratchpad and launch it from there.
+The Workflow tool loads a `scriptPath` only from the working directory or folders added to the
+session. If the plugin is not installed (cloud sessions), it must live inside the repo: a committed
+copy, a submodule, or a gitignored clone made by the environment's setup script (e.g.
+`.factory/vendor/skills/plugins/factory-core`). Never copy the script elsewhere to get past a refusal;
+if no in-repo path exists, stop and report that. The launch may need the user's approval.
 Capture the returned `runId`. Model presets: `opus-sonnet` (default), `fable-opus`, `none`.
 
 ### 6. Handle the return

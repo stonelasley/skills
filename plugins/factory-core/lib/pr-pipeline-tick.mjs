@@ -36,7 +36,7 @@ const STALLED_MARKER = '.dev-manager-stalled';
 
 function run(cmd, argv, { allowFail = false, input } = {}) {
     try {
-        return { ok: true, out: execFileSync(cmd, argv, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, input }) };
+        return { ok: true, out: execFileSync(cmd, argv, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, input, stdio: ['pipe', 'pipe', 'pipe'] }) };
     } catch (err) {
         if (!allowFail) throw err;
         return { ok: false, out: String((err && (err.stdout || err.message)) || '') };
@@ -82,6 +82,7 @@ function fetchPrDetails(numbers, slug) {
                 details[n] = {
                     headRefOid: null,
                     unresolvedThreadCount: conv.unresolvedThreadCount,
+                    threadsUnknown: conv.unresolvedThreadCount === null,
                     comments: conv.comments,
                     commentBodies: conv.comments.map((c) => c.body),
                 };
@@ -239,6 +240,8 @@ function main() {
     });
 
     const details = fetchPrDetails(prs.map((p) => p.number), slug);
+    const blindThreads = Object.entries(details).filter(([, d]) => d.threadsUnknown).map(([n]) => `#${n}`);
+    if (blindThreads.length) guards.push(`threads: resolution unknown for ${blindThreads.join(' ')} (no GraphQL or ccr route) — shipping blocked`);
     const detailOf = (pr) => details[pr.number] ||
         { headRefOid: pr.headRefOid, unresolvedThreadCount: 0, comments: [], commentBodies: [] };
     // The GraphQL head oid is fresher than the list's; a push between the two reads would

@@ -33,6 +33,10 @@ bookkeeping.
 and `board.*` (the Projects v2 board and its QA status; `board.number: null` disables the move). If
 `.factory/pr-ship.md` exists in the repo, read it: it is this repo's addendum.
 
+**GitHub calls:** use `gh api` REST (`repos/{owner}/{repo}/...`). `gh pr`/`gh issue`/`gh repo` and
+`gh api graphql` are refused in some environments (cloud sessions); where a step names GraphQL, the
+REST fallback beside it is the one to use there.
+
 ## 1. Collect (and, under `--live`, act)
 
 ```bash
