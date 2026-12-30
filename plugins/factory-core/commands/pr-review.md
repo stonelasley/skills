@@ -78,12 +78,12 @@ PR on request, or to re-review one after `--extra-round`.
 Before any review work on a `review` entry, claim its SHA:
 
 ```bash
-gh api repos/{owner}/{repo}/issues/<n>/comments -f body="Review in progress at <headRefOid>.
+gh api -X POST repos/{owner}/{repo}/issues/<n>/comments -f body="Review in progress at <headRefOid>.
 
 <!-- pr-review-claim sha=<headRefOid> id=<8 random hex chars> -->"
 ```
 
-Re-read the PR comments (`gh api --paginate repos/{owner}/{repo}/issues/<n>/comments`). Among claims
+Re-read the PR comments (`gh api "repos/{owner}/{repo}/issues/<n>/comments?per_page=100&page=N"`, paging until a short page; `--paginate` can stop after one page). Among claims
 for this SHA posted in the last 2 hours with no review marker for this SHA after them, the earliest
 wins. If the earliest carries a different `id`, another session owns this review: do nothing more on
 this PR this tick. Later ticks see the live claim as `waiting`; an abandoned claim lapses after 2
@@ -209,7 +209,7 @@ then the marker, with `critical=` the count of blocking security/data-loss findi
 other blocking findings:
 
 ```bash
-gh api repos/{owner}/{repo}/issues/<n>/comments -f body="Pipeline review round <round>: <verdict, one line>.
+gh api -X POST repos/{owner}/{repo}/issues/<n>/comments -f body="Pipeline review round <round>: <verdict, one line>.
 
 Follow-ups (non-blocking):
 - <path:line — defect>
@@ -217,7 +217,7 @@ Follow-ups (non-blocking):
 <!-- pr-review sha=<headRefOid> verdict=<ok|needs-work> critical=<c> high=<h> -->"
 ```
 
-Then set the labels (REST: `gh pr edit` needs GraphQL;
+Then set the labels (REST: `gh pr edit` needs GraphQL, which can be blocked or hit Projects-classic errors;
 the DELETE 404s harmlessly when the label was absent):
 
 ```bash
@@ -237,7 +237,7 @@ until it lands.
 For each `escalate` entry, and for each rejected pushback from step 3, post once:
 
 ```bash
-gh api repos/{owner}/{repo}/issues/<n>/comments -f body="Pipeline review: <rounds> needs-work rounds — stopping for a human decision.
+gh api -X POST repos/{owner}/{repo}/issues/<n>/comments -f body="Pipeline review: <rounds> needs-work rounds — stopping for a human decision.
 Open blocking findings: <one line each, or none>.
 Recommendation: <merge with the follow-ups | one more round | rethink the approach>, because <reason>.
 

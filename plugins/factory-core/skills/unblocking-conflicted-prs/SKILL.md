@@ -18,8 +18,10 @@ decides whether the merge is correct.
 The branch you are about to merge into is frequently not the branch the PR is built from.
 
 ```bash
+# REST (gh pr … needs GraphQL, which some environments block). mergeable: true/false/null (not computed yet)
 gh api "repos/{owner}/{repo}/pulls?state=open&head=$(gh api repos/{owner}/{repo} --jq .owner.login):$(git branch --show-current)" \
-  --jq '.[] | {number, base: .base.ref}'   # REST; mergeability: gh api repos/{owner}/{repo}/pulls/<n> --jq '{mergeable, mergeable_state}'
+  --jq '.[] | {number, base: .base.ref}'
+gh api repos/{owner}/{repo}/pulls/<n> --jq '{mergeable, mergeable_state}'
 git fetch origin --prune
 git merge --ff-only "origin/$(git branch --show-current)"   # sync local to the PR's actual head
 git rev-list --left-right --count "origin/$BASE"...HEAD     # confirm the divergence you expect

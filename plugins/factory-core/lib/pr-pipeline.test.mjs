@@ -208,6 +208,11 @@ test('a green, clean, ok-reviewed, human-approved PR ships', () => {
         { ok: true, blockers: [] });
 });
 
+test('unknown review-thread state (null) blocks the ship', () => {
+    assert.deepEqual(shipAssessment(greenPr({ reviewDecision: 'APPROVED' }), { marker: OK_MARKER, unresolvedThreadCount: null }).blockers,
+        ['review-thread state unknown']);
+});
+
 test('without a human approval the ship blocks — the pipeline cannot approve its own PRs', () => {
     assert.deepEqual(shipAssessment(greenPr(), { marker: OK_MARKER }).blockers, ['awaiting human approval']);
 });

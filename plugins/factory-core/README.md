@@ -29,7 +29,8 @@ restarts. Run each as `/loop /<stage>` with no interval; ticks pace themselves.
 
 ## Requirements
 
-- `gh` (authenticated) and `git`; Node 20+; Python 3 for `board-trueup`.
+- `gh` (authenticated) and `git`; Node 20+; Python 3 for `board-trueup`. Everything but the Projects v2 board
+  moves uses `gh api` REST, so it works where GraphQL is blocked (e.g. Claude Code cloud sessions).
 - The **Workflow** tool, for the autopilot engine (not on every plan; see `/config`).
 
 ## Configure
@@ -93,7 +94,7 @@ directly or through thin `.claude/commands/` shims.
 
 ## GitHub access
 
-Everything uses `gh api` REST (`lib/github.mjs`), because `gh pr|issue|repo` and GraphQL are refused
+The tick scripts use `gh api` REST (`lib/gh-rest.mjs`), because `gh pr|issue|repo` and GraphQL are refused
 in cloud sessions. Two batched lookups try GraphQL first for speed and fall back to REST. Review-thread
 resolution falls back to the cloud-only `pulls/<n>/ccr/review_threads` route; where neither works the
 tick reports it as a guard. Board moves (Projects v2) have no REST API: they need GraphQL and are
