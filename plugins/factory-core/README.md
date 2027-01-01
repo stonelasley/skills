@@ -96,8 +96,8 @@ directly or through thin `.claude/commands/` shims.
 
 The tick scripts use `gh api` REST (`lib/gh-rest.mjs`), because `gh pr|issue|repo` and GraphQL are refused
 in cloud sessions. Two batched lookups try GraphQL first for speed and fall back to REST. Review-thread
-resolution falls back to the cloud-only `pulls/<n>/ccr/review_threads` route; where neither works the
-tick reports it as a guard. Board moves (Projects v2) have no REST API: they need GraphQL and are
+resolution falls back to the cloud-only `pulls/<n>/ccr/review_threads` route; where neither works,
+`/pr-ship` blocks with `review-thread state unknown` rather than merge blind. Board moves (Projects v2) have no REST API: they need GraphQL and are
 skipped without it, as is `board-trueup`.
 
 ## Test
